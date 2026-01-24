@@ -10,6 +10,7 @@ import {
   decodeLength, 
   encodeSignedInteger, 
   decodeSignedInteger,
+  encodeFixedInteger,
   toSafeNumber 
 } from './encoding';
 
@@ -85,8 +86,31 @@ export abstract class BaseType implements Asn1Type {
  * ASN.1 INTEGER type
  */
 export class IntegerType extends BaseType {
-  constructor(name: string) {
+  private fixedBytes?: number;
+
+  constructor(name: string, range?: [number | bigint, number | bigint]) {
     super(name, BER.TAG.INTEGER);
+    
+    // Determine fixed byte width based on range
+    // Check largest ranges first to avoid matching smaller ranges
+    if (range) {
+      const [min, max] = range;
+      const minBig = typeof min === 'bigint' ? min : BigInt(min);
+      const maxBig = typeof max === 'bigint' ? max : BigInt(max);
+      
+      // Check if it's a 64-bit range (LONG) - check this first!
+      if (minBig === -9223372036854775808n && maxBig === 9223372036854775807n) {
+        this.fixedBytes = 8;
+      }
+      // Check if it's a 32-bit range (INT)
+      else if (minBig === -2147483648n && maxBig === 2147483647n) {
+        this.fixedBytes = 4;
+      }
+      // Check if it's a 16-bit range (SHORT)
+      else if (minBig === -32768n && maxBig === 32767n) {
+        this.fixedBytes = 2;
+      }
+    }
   }
 
   encode(value: any): Uint8Array {
@@ -94,7 +118,16 @@ export class IntegerType extends BaseType {
       throw new EncodeError(`INTEGER ${this.name}: expected number or bigint, got ${typeof value}`);
     }
 
-    const content = encodeSignedInteger(value);
+    let content: Uint8Array;
+    
+    if (this.fixedBytes) {
+      // Fixed-width encoding
+      content = encodeFixedInteger(value, this.fixedBytes);
+    } else {
+      // Variable-length encoding (standard BER)
+      content = encodeSignedInteger(value);
+    }
+    
     return this.encodeWithTag(content);
   }
 

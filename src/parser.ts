@@ -268,11 +268,12 @@ export class Asn1Parser {
     this.skipWhitespaceAndComments();
     while (!this.check('}') && !this.isAtEnd()) {
       const name = this.parseIdentifier();
-      let value = autoValue;
+      let value: number = autoValue;
       
       if (this.check('(')) {
         this.expectToken('(');
-        value = this.parseNumber();
+        const parsedValue = this.parseNumber();
+        value = typeof parsedValue === 'bigint' ? Number(parsedValue) : parsedValue;
         this.expectToken(')');
       }
       
@@ -297,7 +298,7 @@ export class Asn1Parser {
     this.expectToken('[');
     const tagNumber = this.parseNumber();
     this.expectToken(']');
-    return tagNumber;
+    return typeof tagNumber === 'bigint' ? Number(tagNumber) : tagNumber;
   }
 
   private parseConstraints(): any {
@@ -366,7 +367,7 @@ export class Asn1Parser {
     return this.input.substring(start, this.position);
   }
 
-  private parseNumber(): number {
+  private parseNumber(): number | bigint {
     this.skipWhitespaceAndComments();
     
     let negative = false;
@@ -384,7 +385,15 @@ export class Asn1Parser {
       this.advance();
     }
     
-    const value = parseInt(this.input.substring(start, this.position), 10);
+    const numStr = this.input.substring(start, this.position);
+    const value = parseInt(numStr, 10);
+    
+    // If the number is too large for safe integer representation, use BigInt
+    if (numStr.length > 15 || value > Number.MAX_SAFE_INTEGER || value < Number.MIN_SAFE_INTEGER) {
+      const bigintValue = BigInt(numStr);
+      return negative ? -bigintValue : bigintValue;
+    }
+    
     return negative ? -value : value;
   }
 

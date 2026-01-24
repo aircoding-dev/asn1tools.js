@@ -84,7 +84,7 @@ export class Asn1Compiler {
 
     switch (parsedType.type) {
       case 'INTEGER':
-        return this.compileIntegerType(typeName);
+        return this.compileIntegerType(typeName, parsedType);
       
       case 'BOOLEAN':
         return new BooleanType(typeName);
@@ -115,10 +115,9 @@ export class Asn1Compiler {
     }
   }
 
-  private compileIntegerType(typeName: string): Asn1Type {
-    // For now, just create a basic integer type
-    // TODO: Add range constraint validation
-    return new IntegerType(typeName);
+  private compileIntegerType(typeName: string, parsedType: ParsedType): Asn1Type {
+    const range = parsedType.constraints?.range as [number, number] | undefined;
+    return new IntegerType(typeName, range);
   }
 
   private compileOctetStringType(typeName: string): Asn1Type {

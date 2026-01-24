@@ -174,39 +174,38 @@ export function encodeSignedInteger(value: number | bigint): Uint8Array {
     return new Uint8Array([0]);
   }
   
-  const negative = value < 0n;
-  let temp = negative ? -value - 1n : value;
   const bytes: number[] = [];
   
-  // Calculate minimum number of bytes needed
-  while (temp > 0n) {
-    bytes.unshift(Number(temp & 0xffn));
-    temp >>= 8n;
-  }
-  
-  if (bytes.length === 0) {
-    bytes.push(0);
-  }
-  
-  // Adjust for sign bit
-  if (negative) {
-    // Two's complement
-    let carry = 1;
-    for (let i = bytes.length - 1; i >= 0; i--) {
-      const byte = bytes[i];
-      if (byte !== undefined) {
-        bytes[i] = (~byte + carry) & 0xff;
-        carry = bytes[i]! > 0xff ? 1 : 0;
-      }
+  if (value < 0n) {
+    // For negative numbers, use two's complement
+    // We need to find the minimal byte representation
+    let temp = value;
+    
+    // Extract bytes from the negative number
+    // In two's complement, negative numbers have all high bits set
+    while (temp < -128n || temp >= 128n) {
+      bytes.unshift(Number(temp & 0xffn));
+      temp >>= 8n;
     }
     
-    // Ensure sign bit is set
+    // Add the final byte
+    bytes.unshift(Number(temp & 0xffn));
+    
+    // Check if we need to add a sign extension byte
+    // If the MSB is 0, we need to add 0xFF to maintain the negative sign
     const firstByte = bytes[0];
     if (firstByte !== undefined && (firstByte & 0x80) === 0) {
       bytes.unshift(0xff);
     }
   } else {
-    // Ensure sign bit is not set for positive numbers
+    // For positive numbers, extract bytes normally
+    let temp = value;
+    while (temp > 0n) {
+      bytes.unshift(Number(temp & 0xffn));
+      temp >>= 8n;
+    }
+    
+    // If the MSB is set, add a 0x00 byte to indicate positive
     const firstByte = bytes[0];
     if (firstByte !== undefined && (firstByte & 0x80) !== 0) {
       bytes.unshift(0x00);
@@ -230,35 +229,20 @@ export function decodeSignedInteger(data: Uint8Array): bigint {
   }
   
   const negative = (firstByte & 0x80) !== 0;
-  let result = 0n;
   
   if (negative) {
-    // Two's complement decoding
-    let borrow = 1;
-    const bytes = Array.from(data);
+    // For negative numbers in two's complement:
+    // Sign-extend and interpret as a negative number
+    let result = -1n; // Start with all bits set
     
-    // Subtract 1 and invert
-    for (let i = bytes.length - 1; i >= 0; i--) {
-      const byte = bytes[i];
-      if (byte !== undefined) {
-        bytes[i] = byte - borrow;
-        if (bytes[i]! < 0) {
-          bytes[i] = bytes[i]! + 256;
-          borrow = 1;
-        } else {
-          borrow = 0;
-        }
-        bytes[i] = (~bytes[i]!) & 0xff;
-      }
-    }
-    
-    for (const byte of bytes) {
+    for (const byte of data) {
       result = (result << 8n) | BigInt(byte);
     }
     
-    return -result - 1n;
+    return result;
   } else {
-    // Positive number
+    // Positive number - just read the bytes
+    let result = 0n;
     for (const byte of data) {
       result = (result << 8n) | BigInt(byte);
     }
@@ -275,4 +259,27 @@ export function toSafeNumber(value: bigint): number | bigint {
     return Number(value);
   }
   return value;
+}
+
+/**
+ * Encode a signed integer with fixed width (always numBytes bytes)
+ * This is for constrained integer types like SHORT (2 bytes), INT (4 bytes), LONG (8 bytes)
+ */
+export function encodeFixedInteger(value: number | bigint, numBytes: number): Uint8Array {
+  if (typeof value === 'number') {
+    if (!Number.isInteger(value)) {
+      throw new EncodeError('Value must be an integer');
+    }
+    value = BigInt(value);
+  }
+  
+  const bytes = new Uint8Array(numBytes);
+  
+  // Extract bytes in big-endian order
+  for (let i = numBytes - 1; i >= 0; i--) {
+    bytes[i] = Number(value & 0xffn);
+    value >>= 8n;
+  }
+  
+  return bytes;
 } 
