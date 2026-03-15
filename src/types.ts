@@ -41,7 +41,7 @@ export interface ParsedModule {
 }
 
 export interface CompileOptions {
-  codec?: 'ber' | 'der' | 'per' | 'uper';
+  codec?: 'ber' | 'der' | 'per' | 'uper' | 'oer';
   checkConstraints?: boolean;
 }
 

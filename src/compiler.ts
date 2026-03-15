@@ -2,26 +2,38 @@
  * ASN.1 compiler - converts parsed types into executable type objects
  */
 
-import { Asn1Type, Asn1Specification, Asn1Module, ParsedType, ParsedModule, CompileError } from './types';
+import { Asn1Type, Asn1Specification, Asn1Module, ParsedType, ParsedModule, CompileError, CompileOptions } from './types';
 import { 
-  IntegerType, 
-  BooleanType, 
-  OctetStringType, 
+  IntegerType as BerIntegerType, 
+  BooleanType as BerBooleanType, 
+  OctetStringType as BerOctetStringType, 
   NullType, 
   EnumeratedType 
 } from './ber/types';
 import { 
-  SequenceType, 
-  SequenceOfType, 
-  ChoiceType 
+  SequenceType as BerSequenceType, 
+  SequenceOfType as BerSequenceOfType, 
+  ChoiceType as BerChoiceType 
 } from './ber/complex-types';
+import {
+  IntegerType as OerIntegerType,
+  BooleanType as OerBooleanType,
+  OctetStringType as OerOctetStringType,
+} from './oer/types';
+import {
+  SequenceType as OerSequenceType,
+  SequenceOfType as OerSequenceOfType,
+  ChoiceType as OerChoiceType,
+} from './oer/complex-types';
 
 export class Asn1Compiler {
   private modules: Map<string, Asn1Module> = new Map();
   private globalTypes: Map<string, Asn1Type> = new Map();
   private resolving: Set<string> = new Set(); // For circular reference detection
+  private codec: 'ber' | 'oer' = 'ber';
 
-  compile(parsedModules: ParsedModule[]): Asn1Specification {
+  compile(parsedModules: ParsedModule[], options: CompileOptions = {}): Asn1Specification {
+    this.codec = options.codec === 'oer' ? 'oer' : 'ber';
     this.modules.clear();
     this.globalTypes.clear();
     this.resolving.clear();
@@ -85,31 +97,33 @@ export class Asn1Compiler {
     switch (parsedType.type) {
       case 'INTEGER':
         return this.compileIntegerType(typeName, parsedType);
-      
+
       case 'BOOLEAN':
-        return new BooleanType(typeName);
-      
+        return this.codec === 'oer'
+          ? new OerBooleanType(typeName)
+          : new BerBooleanType(typeName);
+
       case 'OCTET_STRING':
-        return this.compileOctetStringType(typeName);
-      
+        return this.compileOctetStringType(typeName, parsedType);
+
       case 'NULL':
         return new NullType(typeName);
-      
+
       case 'ENUMERATED':
         return this.compileEnumeratedType(typeName, parsedType);
-      
+
       case 'SEQUENCE':
         return this.compileSequenceType(typeName, parsedType, moduleName);
-      
+
       case 'SEQUENCE_OF':
         return this.compileSequenceOfType(typeName, parsedType, moduleName);
-      
+
       case 'CHOICE':
         return this.compileChoiceType(typeName, parsedType, moduleName);
-      
+
       case 'DEFINED':
         return this.resolveDefinedType(typeName, parsedType, moduleName);
-      
+
       default:
         throw new CompileError(`Unsupported type: ${parsedType.type} for ${typeName}`);
     }
@@ -117,20 +131,24 @@ export class Asn1Compiler {
 
   private compileIntegerType(typeName: string, parsedType: ParsedType): Asn1Type {
     const range = parsedType.constraints?.range as [number, number] | undefined;
-    return new IntegerType(typeName, range);
+    return this.codec === 'oer'
+      ? new OerIntegerType(typeName, range)
+      : new BerIntegerType(typeName, range);
   }
 
-  private compileOctetStringType(typeName: string): Asn1Type {
-    // For now, just create a basic octet string type
-    // TODO: Add size constraint validation
-    return new OctetStringType(typeName);
+  private compileOctetStringType(typeName: string, parsedType: ParsedType): Asn1Type {
+    if (this.codec === 'oer') {
+      // In OER, OCTET STRING must have a fixed SIZE constraint
+      const size = parsedType.constraints?.size as number | undefined;
+      return new OerOctetStringType(typeName, size);
+    }
+    return new BerOctetStringType(typeName);
   }
 
   private compileEnumeratedType(typeName: string, parsedType: ParsedType): Asn1Type {
     if (!parsedType.constraints?.values) {
       throw new CompileError(`ENUMERATED type ${typeName} missing values`);
     }
-
     return new EnumeratedType(typeName, parsedType.constraints.values);
   }
 
@@ -138,55 +156,45 @@ export class Asn1Compiler {
     if (!parsedType.members) {
       throw new CompileError(`SEQUENCE type ${typeName} missing members`);
     }
-
     const members = parsedType.members.map(member => {
       const memberObj: any = {
         name: member.name,
         type: this.compileType(member, moduleName)
       };
-      
-      if (member.optional !== undefined) {
-        memberObj.optional = member.optional;
-      }
-      
-      if (member.default !== undefined) {
-        memberObj.defaultValue = member.default;
-      }
-      
+      if (member.optional !== undefined) memberObj.optional = member.optional;
+      if (member.default !== undefined) memberObj.defaultValue = member.default;
       return memberObj;
     });
-
-    return new SequenceType(typeName, members);
+    return this.codec === 'oer'
+      ? new OerSequenceType(typeName, members)
+      : new BerSequenceType(typeName, members);
   }
 
   private compileSequenceOfType(typeName: string, parsedType: ParsedType, moduleName: string): Asn1Type {
     if (!parsedType.elementType) {
       throw new CompileError(`SEQUENCE OF type ${typeName} missing element type`);
     }
-
     const elementType = this.compileType(parsedType.elementType, moduleName);
-    return new SequenceOfType(typeName, elementType);
+    return this.codec === 'oer'
+      ? new OerSequenceOfType(typeName, elementType)
+      : new BerSequenceOfType(typeName, elementType);
   }
 
   private compileChoiceType(typeName: string, parsedType: ParsedType, moduleName: string): Asn1Type {
     if (!parsedType.choices) {
       throw new CompileError(`CHOICE type ${typeName} missing choices`);
     }
-
     const choices = parsedType.choices.map(choice => {
       const choiceObj: any = {
         name: choice.name,
         type: this.compileType(choice, moduleName)
       };
-      
-      if (choice.tag !== undefined) {
-        choiceObj.tag = choice.tag;
-      }
-      
+      if (choice.tag !== undefined) choiceObj.tag = choice.tag;
       return choiceObj;
     });
-
-    return new ChoiceType(typeName, choices);
+    return this.codec === 'oer'
+      ? new OerChoiceType(typeName, choices)
+      : new BerChoiceType(typeName, choices);
   }
 
   private resolveDefinedType(typeName: string, parsedType: ParsedType, moduleName: string): Asn1Type {
