@@ -2,30 +2,29 @@
 
 A TypeScript implementation of ASN.1 (Abstract Syntax Notation One) encoding and decoding library, designed to be compatible with the Python `asn1tools` library. This library provides comprehensive support for message encoding/decoding in distributed systems and network protocols.
 
-## 🚀 Features
+## Features
 
 - **Full TypeScript Support**: Written entirely in TypeScript with complete type definitions
 - **BER Encoding**: Implements Basic Encoding Rules (BER) for ASN.1 encoding/decoding
+- **OER Encoding**: Implements Octet Encoding Rules (OER) for compact, fixed-layout encoding
 - **Python Compatibility**: API designed to match Python `asn1tools` for easy migration
 - **High Performance**: Optimized for high-throughput message processing
 - **Comprehensive Testing**: Extensive test coverage for reliability
-- **Security Focused**: Built with security and reliability in mind for production applications
 
-## 📦 Installation
+## Installation
 
 ```bash
 npm install asn1tools-js
 ```
 
-## 🔧 Quick Start
+## Quick Start
 
-### Basic Usage
+### Basic Usage (BER — default)
 
 ```typescript
 import { compileString } from 'asn1tools-js';
 
-// Define ASN.1 schema
-const asn1Schema = `
+const schema = `
   Messages DEFINITIONS ::= BEGIN
     DataRequest ::= SEQUENCE {
       messageId INTEGER,
@@ -36,48 +35,88 @@ const asn1Schema = `
   END
 `;
 
-// Compile the schema
-const spec = compileString(asn1Schema);
+const spec = compileString(schema);
 
-// Encode a message
-const messageData = {
+const encoded = spec.encode('DataRequest', {
   messageId: 123,
   version: 1,
   category: 2,
   size: 500
-};
-const encoded = spec.encode('DataRequest', messageData);
+});
 
-// Decode a message
 const decoded = spec.decode('DataRequest', encoded);
-console.log(decoded); // Original message data
 ```
+
+### OER Encoding
+
+OER produces a more compact, fixed-layout wire format. Pass `{ codec: 'oer' }` when compiling:
+
+```typescript
+import { compileString } from 'asn1tools-js';
+
+const schema = `
+  Messages DEFINITIONS ::= BEGIN
+    BYTE  ::= INTEGER (-128..127)
+    SHORT ::= INTEGER (-32768..32767)
+    INT   ::= INTEGER (-2147483648..2147483647)
+    LONG  ::= INTEGER (-9223372036854775808..9223372036854775807)
+
+    SimpleMessage ::= SEQUENCE {
+      id   LONG,
+      flag BOOLEAN,
+      data OCTET STRING (SIZE(20))
+    }
+  END
+`;
+
+const spec = compileString(schema, { codec: 'oer' });
+
+const encoded = spec.encode('SimpleMessage', {
+  id: 42n,
+  flag: true,
+  data: new Uint8Array(20).fill(0xAB)
+});
+
+const decoded = spec.decode('SimpleMessage', encoded);
+```
+
+**Key differences from BER:**
+
+| Feature | BER | OER |
+|---------|-----|-----|
+| Encoding layout | Tag-Length-Value (TLV) | Fixed-width, no tag/length for known-size types |
+| Integer encoding | Variable-length, minimal octets | Fixed-width based on range constraint |
+| BOOLEAN | 3 bytes (tag + length + value) | 1 byte (`0x00` / `0x01`) |
+| SEQUENCE wrapper | Tag + length + members | Members concatenated directly |
+| SEQUENCE OF count | Wrapped in SEQUENCE TLV | OER length-determinant prefix |
+| CHOICE tag | BER context-specific tag | 1-byte index |
+| Single-pass encode | No (requires length pre-calculation) | Yes |
+
+### OER Wire Format
+
+| ASN.1 Type | OER Encoding |
+|------------|-------------|
+| BOOLEAN | 1 byte (`0x00` = false, `0x01` = true) |
+| INTEGER with range constraint | Fixed-width (1/2/4/8 bytes) based on range |
+| OCTET STRING (SIZE(N)) | N bytes, raw |
+| SEQUENCE | Concatenation of member encodings |
+| SEQUENCE OF | Length-determinant count + concatenated elements |
+| CHOICE | 1-byte tag index + selected alternative |
+
+The **OER length-determinant** for SEQUENCE OF counts:
+- 0-127: 1 byte (MSB=0, value in low 7 bits)
+- 128+: first byte MSB=1, low 7 bits = number of following octets; then value in big-endian
 
 ### Working with Binary Data
 
 ```typescript
 import { hexToBytes, bytesToHex } from 'asn1tools-js';
 
-// Convert hex string to bytes (for identifiers, checksums, etc.)
 const identifier = hexToBytes('973539beb5008a29ca866b178ce99f2782b5e39a');
-const checksum = hexToBytes('2c8a0426b8a6cf115894cd81135c08fea8f611dfe365bd543dc9443043fea187');
-
-// Convert bytes back to hex
 const hexString = bytesToHex(identifier);
 ```
 
-## 🏗️ Architecture
-
-The library consists of several key components:
-
-### Core Components
-
-- **Parser**: Parses ASN.1 schema definitions
-- **Compiler**: Converts parsed schemas into executable type objects
-- **BER Codec**: Implements Basic Encoding Rules for encoding/decoding
-- **Type System**: Supports all major ASN.1 types
-
-### Supported ASN.1 Types
+## Supported ASN.1 Types
 
 | ASN.1 Type | TypeScript Mapping | Description |
 |------------|-------------------|-------------|
@@ -90,202 +129,55 @@ The library consists of several key components:
 | `SEQUENCE OF` | `Array<T>` | Arrays of elements |
 | `CHOICE` | `object` | Union types with single active member |
 
-## 📋 API Reference
+## API Reference
 
-### Main Functions
-
-#### `compileFiles(filenames: string[], options?: CompileOptions): Specification`
+### `compileFiles(filenames: string[], options?: CompileOptions): Specification`
 
 Compiles ASN.1 files into a specification object.
 
 ```typescript
-const spec = compileFiles(['messages.asn', 'types.asn']);
+const spec = compileFiles(['messages.asn'], { codec: 'oer' });
 ```
 
-#### `compileString(content: string, options?: CompileOptions): Specification`
+### `compileString(content: string, options?: CompileOptions): Specification`
 
 Compiles ASN.1 content from a string.
 
 ```typescript
-const asnContent = `
-  MyModule DEFINITIONS ::= BEGIN
-    MyMessage ::= SEQUENCE {
-      id INTEGER,
-      data OCTET STRING
-    }
-  END
-`;
-const spec = compileString(asnContent);
+const spec = compileString(asnContent);             // BER (default)
+const spec = compileString(asnContent, { codec: 'oer' }); // OER
 ```
+
+### `CompileOptions`
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `codec` | `'ber' \| 'oer'` | `'ber'` | Encoding rules to use |
 
 ### Specification Methods
 
-#### `encode(typeName: string, value: any): Uint8Array`
+- **`encode(typeName: string, value: any): Uint8Array`** — Encode a value using the specified type
+- **`decode(typeName: string, data: Uint8Array): any`** — Decode binary data using the specified type
+- **`getTypeNames(): string[]`** — Returns all available type names
+- **`getModuleNames(): string[]`** — Returns all available module names
 
-Encodes a value using the specified type.
-
-#### `decode(typeName: string, data: Uint8Array): any`
-
-Decodes binary data using the specified type.
-
-#### `getTypeNames(): string[]`
-
-Returns all available type names.
-
-#### `getModuleNames(): string[]`
-
-Returns all available module names.
-
-## 🔄 Message Processing
-
-This library is designed for reliable message processing in distributed systems. Here's how it's typically used:
-
-### Message Flow
-
-1. **Client** encodes application messages into ASN.1 binary format
-2. **Transport** layer carries the binary-encoded messages
-3. **Server** decodes and processes the messages
-4. **Responses** are encoded by the server and decoded by the client
-
-### Example: Generic Message Processing
-
-```typescript
-// Define message schema
-const messageSchema = `
-  Messages DEFINITIONS ::= BEGIN
-    RequestMessage ::= CHOICE {
-      pingRequest [1] PingRequest,
-      dataRequest [2] DataRequest
-    }
-    
-    PingRequest ::= SEQUENCE {
-      messageId INTEGER
-    }
-    
-    DataRequest ::= SEQUENCE {
-      messageId INTEGER,
-      category INTEGER,
-      size INTEGER,
-      identifier OCTET STRING(SIZE(20))
-    }
-  END
-`;
-
-const spec = compileString(messageSchema);
-
-// Client encoding
-const dataRequest = {
-  messageId: 12345,
-  category: 1,
-  size: 1000,
-  identifier: hexToBytes('973539beb5008a29ca866b178ce99f2782b5e39a')
-};
-
-const requestMessage = {
-  dataRequest: dataRequest
-};
-
-const encoded = spec.encode('RequestMessage', requestMessage);
-// Send encoded over network...
-```
-
-### Message Types
-
-The library supports various message categories:
-
-- **System Messages**: `PingRequest`, `SystemInfoRequest`
-- **Data Management**: `DataRequest`, `SubmitRequest`
-- **Authentication**: `LoginRequest`, `SessionRequest`
-- **Status Queries**: Various status and info requests
-
-## 🧪 Testing
-
-Run the test suite:
+## Testing
 
 ```bash
 npm test
 ```
 
-Run tests with coverage:
-
-```bash
-npm run test:coverage
-```
-
-The library includes comprehensive tests:
+The library includes comprehensive tests for both BER and OER:
 
 - **Unit Tests**: Individual type encoding/decoding
+- **OER Tests**: Primitives, SEQUENCE, SEQUENCE OF (short and long-form counts), CHOICE
 - **Integration Tests**: Full message compilation and processing
-- **Compatibility Tests**: Ensuring compatibility with Python implementation
-- **Real-world Tests**: Complex message processing scenarios
+- **Cross-language Vectors**: Hex test vectors for byte-level compatibility with other implementations
 
-## 🔍 Example: Complete Message Processing
-
-```typescript
-import { compileString, hexToBytes, bytesToHex } from 'asn1tools-js';
-
-// Load message definitions
-const spec = compileString(messageSchema);
-
-// Process a system info request
-const systemInfoRequest = {
-  messageId: 123
-};
-
-// Encode the request
-const encoded = spec.encode('RequestMessage', {
-  systemInfoRequest: systemInfoRequest
-});
-
-console.log('Encoded message:', bytesToHex(encoded));
-
-// Simulate server response
-const systemResponse = {
-  messageId: 123,
-  status: 0,
-  serverId: 1,
-  version: 1000,
-  timestamp: Date.now(),
-  nonce: 32
-};
-
-const responseEncoded = spec.encode('ResponseMessage', {
-  systemInfoResponse: systemResponse
-});
-
-// Decode the response
-const decoded = spec.decode('ResponseMessage', responseEncoded);
-console.log('Decoded response:', decoded);
-```
-
-## 🚨 Security Considerations
-
-This library is designed for production use with security in mind:
-
-- **Input Validation**: All inputs are validated before processing
-- **Memory Safety**: TypeScript provides compile-time safety
-- **No Dynamic Evaluation**: No use of `eval()` or similar unsafe functions
-- **Bounds Checking**: All array and buffer accesses are bounds-checked
-- **Integer Overflow Protection**: Automatic handling of large integers using BigInt
-
-## 📈 Performance
-
-The library is optimized for high-throughput scenarios:
-
-- **Zero-Copy Operations**: Minimal data copying during encoding/decoding
-- **Efficient Memory Usage**: Reuses buffers where possible
-- **Fast Parsing**: Optimized ASN.1 parser
-- **Type Caching**: Compiled types are cached for repeated use
-
-## 🤝 Contributing
-
-We welcome contributions! Please feel free to submit issues and enhancement requests.
-
-## 📄 License
+## License
 
 This project is licensed under the MIT License - see the LICENSE file for details.
 
-## 🔗 Related Projects
+## Related Projects
 
 - [asn1tools](https://github.com/eerimoq/asn1tools) - Python ASN.1 library (inspiration for this project)
-- [asn1js](https://github.com/PeculiarVentures/ASN1.js) - Alternative JavaScript ASN.1 implementation 
